@@ -66,21 +66,21 @@ ggml_tensor * llm_build_nemotron_h::build_attention_layer(ggml_tensor *         
                                                                 int64_t             n_embd_head,
                                                                 int                 il) {
     // compute Q and K
-    ggml_tensor * Qcur = build_lora_mm(model.layers[il].wq, cur);
+    ggml_tensor * Qcur = build_lora_mm(model.layers[il].wq, cur, model.layers[il].wq_s, model.layers[il].wq_in_s);
     cb(Qcur, "Qcur", il);
     if (model.layers[il].bq) {
         Qcur = ggml_add(ctx0, Qcur, model.layers[il].bq);
         cb(Qcur, "Qcur", il);
     }
 
-    ggml_tensor * Kcur = build_lora_mm(model.layers[il].wk, cur);
+    ggml_tensor * Kcur = build_lora_mm(model.layers[il].wk, cur, model.layers[il].wk_s, model.layers[il].wk_in_s);
     cb(Kcur, "Kcur", il);
     if (model.layers[il].bk) {
         Kcur = ggml_add(ctx0, Kcur, model.layers[il].bk);
         cb(Kcur, "Kcur", il);
     }
 
-    ggml_tensor * Vcur = build_lora_mm(model.layers[il].wv, cur);
+    ggml_tensor * Vcur = build_lora_mm(model.layers[il].wv, cur, model.layers[il].wv_s, model.layers[il].wv_in_s);
     cb(Vcur, "Vcur", il);
     if (model.layers[il].bv) {
         Vcur = ggml_add(ctx0, Vcur, model.layers[il].bv);
@@ -100,6 +100,12 @@ ggml_tensor * llm_build_nemotron_h::build_attention_layer(ggml_tensor *         
     cur = build_attn(inp_attn,
             model.layers[il].wo, model.layers[il].bo,
             Qcur, Kcur, Vcur, nullptr, nullptr, nullptr, kq_scale, il);
+    if (model.layers[il].wo_s) {
+        cur = ggml_mul(ctx0, cur, model.layers[il].wo_s);
+    }
+    if (model.layers[il].wo_in_s) {
+        cur = ggml_mul(ctx0, cur, model.layers[il].wo_in_s);
+    }
     cb(cur, "attn_out", il);
     return cur;
 }
@@ -111,7 +117,10 @@ ggml_tensor * llm_build_nemotron_h::build_ffn_layer(ggml_tensor * cur, const lla
                 NULL,                      NULL,                        NULL,
                 model.layers[il].ffn_down, model.layers[il].ffn_down_b, model.layers[il].ffn_down_s,
                 NULL,
-                LLM_FFN_RELU_SQR, LLM_FFN_PAR, il);
+                LLM_FFN_RELU_SQR, LLM_FFN_PAR, il,
+                model.layers[il].ffn_up_in_s,
+                nullptr,
+                model.layers[il].ffn_down_in_s);
         cb(cur, "ffn_out", il);
     } else {
         ggml_tensor * inp_emb    = cur;
@@ -139,7 +148,10 @@ ggml_tensor * llm_build_nemotron_h::build_ffn_layer(ggml_tensor * cur, const lla
                     router_logits, nullptr,
                     model.layers[il].ffn_up_exps_s,
                     nullptr, // no gate
-                    model.layers[il].ffn_down_exps_s);
+                    model.layers[il].ffn_down_exps_s,
+                    model.layers[il].ffn_up_exps_in_s,
+                    nullptr, // no gate
+                    model.layers[il].ffn_down_exps_in_s);
         cb(moe_out, "ffn_moe_out", il);
 
         if (model.layers[il].ffn_latent_up) {
@@ -151,7 +163,10 @@ ggml_tensor * llm_build_nemotron_h::build_ffn_layer(ggml_tensor * cur, const lla
                     NULL /* no gate */           ,   NULL, NULL,
                     model.layers[il].ffn_down_shexp, NULL, model.layers[il].ffn_down_shexp_s,
                     NULL,
-                    LLM_FFN_RELU_SQR, LLM_FFN_PAR, il);
+                    LLM_FFN_RELU_SQR, LLM_FFN_PAR, il,
+                    model.layers[il].ffn_up_shexp_in_s,
+                    nullptr,
+                    model.layers[il].ffn_down_shexp_in_s);
         cb(ffn_shexp, "ffn_shexp", il);
 
         cur = ggml_add(ctx0, moe_out, ffn_shexp);
